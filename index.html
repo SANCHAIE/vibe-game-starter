@@ -85,6 +85,7 @@
     const GAME_DURATION = 30;   // เวลาเล่นเป็นวินาที
     const STARTING_LIVES = 3;   // จำนวนชีวิตเริ่มต้น
     const SHARK_SPEED = 2.5;    // ความเร็วฉลาม
+    const SHARK_SPEED_INCREASE = 0.5; // เพิ่มความเร็วทุก 5 คะแนน
     const PLAYER_EMOJI = "🦀";  // ตัวละครผู้เล่น
     const STAR_EMOJI   = "⭐";  // ของที่ต้องเก็บ
     const SHARK_EMOJI  = "🦈";  // ศัตรู
@@ -105,6 +106,7 @@
     let score = 0;
     let remainingTime = GAME_DURATION;
     let lives = STARTING_LIVES;
+    let sharkSpeed = SHARK_SPEED;
     let gameOver = false;
     let previousFrameTime = 0;
     const player = { x: 240, y: 560, size: 48 };
@@ -173,6 +175,11 @@
           score += 1;
           scoreEl.textContent = score;
           stars[i] = randomStar();
+          if (score % 5 === 0) {
+            sharkSpeed += SHARK_SPEED_INCREASE;
+            shark.vx = Math.sign(shark.vx) * sharkSpeed;
+            shark.vy = Math.sign(shark.vy) * sharkSpeed;
+          }
         }
       });
 
@@ -208,6 +215,7 @@
       player.y = 560;
       shark.x = 240;
       shark.y = 300;
+      sharkSpeed = SHARK_SPEED;
       shark.vx = SHARK_SPEED;
       shark.vy = SHARK_SPEED;
       sharkCollisionActive = false;
