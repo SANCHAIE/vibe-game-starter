@@ -29,6 +29,33 @@
       aspect-ratio: 3 / 4;
     }
     #help { margin-top: 8px; opacity: 0.8; font-size: 0.95rem; text-align: center; }
+    #game-over {
+      position: fixed;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      padding: 20px;
+      background: rgb(0 0 0 / 75%);
+    }
+    #game-over[hidden] { display: none; }
+    #game-over-panel {
+      padding: 28px;
+      border: 3px solid #ffb020;
+      border-radius: 16px;
+      background: #0b1d3a;
+      text-align: center;
+    }
+    #game-over-panel p { margin: 12px 0 20px; font-size: 1.2rem; }
+    #restart {
+      padding: 10px 20px;
+      border: 0;
+      border-radius: 8px;
+      background: #ffb020;
+      color: #0b1d3a;
+      font: inherit;
+      font-weight: bold;
+      cursor: pointer;
+    }
   </style>
 </head>
 <body>
@@ -36,9 +63,18 @@
   <h1>SE Vibe Game</h1>
   <div id="hud">
     <span>⭐ คะแนน: <b id="score">0</b></span>
+    <span>⏱️ เวลา: <b id="time">30</b></span>
+    <span>❤️ ชีวิต: <b id="lives">3</b></span>
   </div>
   <canvas id="game" width="480" height="640"></canvas>
   <p id="help">ใช้ปุ่มลูกศร ← ↑ → ↓ หรือ ลากนิ้วบนจอ เพื่อเก็บดาว</p>
+  <div id="game-over" role="dialog" aria-modal="true" aria-labelledby="game-over-title" hidden>
+    <div id="game-over-panel">
+      <h2 id="game-over-title">หมดเวลา!</h2>
+      <p>คะแนนของคุณ: <b id="final-score">0</b></p>
+      <button id="restart" type="button">เล่นใหม่</button>
+    </div>
+  </div>
 
   <script>
     // =========================================================
@@ -46,18 +82,34 @@
     // =========================================================
     const PLAYER_SPEED = 5;     // ความเร็วผู้เล่น
     const STAR_COUNT   = 3;     // จำนวนดาวบนจอพร้อมกัน
+    const GAME_DURATION = 30;   // เวลาเล่นเป็นวินาที
+    const STARTING_LIVES = 3;   // จำนวนชีวิตเริ่มต้น
+    const SHARK_SPEED = 2.5;    // ความเร็วฉลาม
     const PLAYER_EMOJI = "🦀";  // ตัวละครผู้เล่น
     const STAR_EMOJI   = "⭐";  // ของที่ต้องเก็บ
+    const SHARK_EMOJI  = "🦈";  // ศัตรู
 
     const canvas = document.getElementById("game");
     const ctx = canvas.getContext("2d");
     const scoreEl = document.getElementById("score");
+    const timeEl = document.getElementById("time");
+    const livesEl = document.getElementById("lives");
+    const gameOverEl = document.getElementById("game-over");
+    const gameOverTitleEl = document.getElementById("game-over-title");
+    const finalScoreEl = document.getElementById("final-score");
+    const restartButton = document.getElementById("restart");
 
     // =========================================================
     // 2) ข้อมูลในเกม (state)
     // =========================================================
     let score = 0;
+    let remainingTime = GAME_DURATION;
+    let lives = STARTING_LIVES;
+    let gameOver = false;
+    let previousFrameTime = 0;
     const player = { x: 240, y: 560, size: 48 };
+    const shark = { x: 240, y: 300, size: 56, vx: SHARK_SPEED, vy: SHARK_SPEED };
+    let sharkCollisionActive = false;
     let stars = [];
     const keys = {};
 
@@ -87,7 +139,16 @@
     // =========================================================
     // 4) อัปเดตเกมทุกเฟรม
     // =========================================================
-    function update() {
+    function update(deltaTime) {
+      if (gameOver) return;
+
+      remainingTime = Math.max(0, remainingTime - deltaTime / 1000);
+      timeEl.textContent = Math.ceil(remainingTime);
+      if (remainingTime === 0) {
+        endGame("หมดเวลา!");
+        return;
+      }
+
       if (keys["ArrowLeft"])  player.x -= PLAYER_SPEED;
       if (keys["ArrowRight"]) player.x += PLAYER_SPEED;
       if (keys["ArrowUp"])    player.y -= PLAYER_SPEED;
@@ -96,6 +157,14 @@
       // ไม่ให้ผู้เล่นหลุดขอบจอ
       player.x = Math.max(24, Math.min(canvas.width - 24, player.x));
       player.y = Math.max(24, Math.min(canvas.height - 24, player.y));
+
+      // ฉลามว่ายไปมาและกลับทิศเมื่อชนขอบจอ
+      shark.x += shark.vx;
+      shark.y += shark.vy;
+      if (shark.x < shark.size / 2 || shark.x > canvas.width - shark.size / 2) shark.vx *= -1;
+      if (shark.y < shark.size / 2 || shark.y > canvas.height - shark.size / 2) shark.vy *= -1;
+      shark.x = Math.max(shark.size / 2, Math.min(canvas.width - shark.size / 2, shark.x));
+      shark.y = Math.max(shark.size / 2, Math.min(canvas.height - shark.size / 2, shark.y));
 
       // ชนดาว = ได้คะแนน แล้วสุ่มดาวใหม่
       stars.forEach((s, i) => {
@@ -106,7 +175,48 @@
           stars[i] = randomStar();
         }
       });
+
+      // นับการชนครั้งเดียวจนกว่าจะออกห่างจากฉลาม
+      const sharkDistance = Math.hypot(player.x - shark.x, player.y - shark.y);
+      if (sharkDistance < (player.size + shark.size) / 2) {
+        if (!sharkCollisionActive) {
+          lives -= 1;
+          livesEl.textContent = lives;
+          sharkCollisionActive = true;
+          if (lives === 0) endGame("เกมจบ! ชีวิตหมดแล้ว");
+        }
+      } else {
+        sharkCollisionActive = false;
+      }
     }
+
+    function endGame(message) {
+      gameOver = true;
+      gameOverTitleEl.textContent = message;
+      finalScoreEl.textContent = score;
+      gameOverEl.hidden = false;
+    }
+
+    function restartGame() {
+      score = 0;
+      scoreEl.textContent = score;
+      remainingTime = GAME_DURATION;
+      timeEl.textContent = GAME_DURATION;
+      lives = STARTING_LIVES;
+      livesEl.textContent = lives;
+      player.x = 240;
+      player.y = 560;
+      shark.x = 240;
+      shark.y = 300;
+      shark.vx = SHARK_SPEED;
+      shark.vy = SHARK_SPEED;
+      sharkCollisionActive = false;
+      stars = Array.from({ length: STAR_COUNT }, randomStar);
+      gameOver = false;
+      gameOverTitleEl.textContent = "หมดเวลา!";
+      gameOverEl.hidden = true;
+    }
+    restartButton.addEventListener("click", restartGame);
 
     // =========================================================
     // 5) วาดทุกอย่างลงจอ
@@ -121,6 +231,9 @@
         ctx.fillText(STAR_EMOJI, s.x, s.y);
       });
 
+      ctx.font = shark.size + "px serif";
+      ctx.fillText(SHARK_EMOJI, shark.x, shark.y);
+
       ctx.font = player.size + "px serif";
       ctx.fillText(PLAYER_EMOJI, player.x, player.y);
     }
@@ -128,8 +241,10 @@
     // =========================================================
     // 6) Game loop: update → draw → วนซ้ำ ~60 ครั้ง/วินาที
     // =========================================================
-    function loop() {
-      update();
+    function loop(timestamp) {
+      const deltaTime = previousFrameTime ? timestamp - previousFrameTime : 0;
+      previousFrameTime = timestamp;
+      update(deltaTime);
       draw();
       requestAnimationFrame(loop);
     }
